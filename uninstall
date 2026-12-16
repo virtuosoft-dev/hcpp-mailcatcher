@@ -1,16 +1,54 @@
 #!/bin/bash
-runuser -s /bin/bash -l mailcatcher -c "cd /opt/mailcatcher && export NVM_DIR=/opt/nvm && source /opt/nvm/nvm.sh && pm2 delete mailcatcher ; pm2 save --force"
-rm -rf /opt/mailcatcher
-deluser mailcatcher
-rm -rf /home/mailcatcher
-php -r "include('/usr/local/hestia/web/pluginable.php');global \$hcpp;\$hcpp->delete_port('mailcatcher_port');"
+# hcpp-mailcatcher uninstall: stop mailboxes and router, restore sendmail, remove
+# panel includes, state, mailboxes and binaries added by this plugin.
+set -eo pipefail
+
+say()  { echo "## $*"; }
+warn() { echo "## WARNING: $*" >&2; }
+
+# Per-user instances
+for d in /run/hcpp-mailcatcher/*; do
+    [ -d "$d" ] || continue
+    u=$(basename "$d")
+    systemctl disable --now "hcpp-mailcatcher@$u.service" >/dev/null 2>&1 || true
+done
+for h in /home/*/.local/share/mailcatcher; do
+    [ -d "$h" ] || continue
+    u=$(printf '%s' "$h" | cut -d/ -f3)
+    rm -rf "$h"
+    rm -f "/usr/lib/tmpfiles.d/hcpp-mailcatcher-$u.conf"
+done
+
+systemctl disable --now hcpp-mailcatcher-proxy.service >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/hcpp-mailcatcher@.service \
+      /etc/systemd/system/hcpp-mailcatcher-proxy.service \
+      /usr/lib/tmpfiles.d/hcpp-mailcatcher.conf
+systemctl daemon-reload >/dev/null 2>&1 || true
+
+rm -rf /opt/hcpp-mailcatcher /usr/local/lib/hcpp-mailcatcher
 
 # Restore sendmail
-if [ ! -L /usr/sbin/sendmail.pre-mailcatcher-sav ] ; then
-   rm -f /usr/sbin/sendmail
-   mv /usr/sbin/sendmail.pre-mailcatcher-sav /usr/sbin/sendmail
+if [ -f /etc/hcpp-mailcatcher/sendmail.orig ]; then
+    orig=$(head -n1 /etc/hcpp-mailcatcher/sendmail.orig)
+    rm -f /usr/sbin/sendmail
+    if [ -n "$orig" ]; then
+        ln -sfn "$orig" /usr/sbin/sendmail
+        say "sendmail restored to $orig"
+    fi
 fi
-unlink /usr/local/bin/sendmail
+if [ -f /etc/hcpp-mailcatcher/localbin-created ]; then
+    if [ "$(readlink /usr/local/bin/sendmail 2>/dev/null || true)" = "/usr/local/lib/hcpp-mailcatcher/sendmail" ]; then
+        rm -f /usr/local/bin/sendmail
+    fi
+fi
 
-# Remove all mailcatcher configs
-find /home/*/conf/web -type f \( -name "nginx.ssl.conf_mailcatcher" -o -name "nginx.conf_mailcatcher" \) -exec rm -f {} \;
+rm -rf /etc/hcpp-mailcatcher /run/hcpp-mailcatcher /usr/local/hestia/data/hcpp/mailcatcher
+
+# Panel include files
+find /home -maxdepth 5 -path '*/conf/web/*/nginx.conf_mailcatcher' -delete 2>/dev/null || true
+find /home -maxdepth 5 -path '*/conf/web/*/nginx.ssl.conf_mailcatcher' -delete 2>/dev/null || true
+if /usr/sbin/nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx >/dev/null 2>&1 || true
+else
+    warn "nginx -t failed; not reloading"
+fi

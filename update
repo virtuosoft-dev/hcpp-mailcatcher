@@ -1,0 +1,4 @@
+#!/bin/sh
+# Migration hook run by pluginable after a tag-based auto-update: re-run the
+# idempotent installer so binaries, units and panel includes stay current.
+exec "$(dirname "$0")/install"
