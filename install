@@ -1,21 +1,228 @@
 #!/bin/bash
+# hcpp-mailcatcher install: Mailpit binary + SMTP router + per-user mailboxes +
+# sendmail capture. Idempotent; safe to re-run after plugin updates.
+set -eo pipefail
 export DEBIAN_FRONTEND=noninteractive
 
-adduser mailcatcher --gecos "First Last,RoomNumber,WorkPhone,HomePhone" --disabled-password
-mkdir /opt
-cd /opt || exit
-git clone https://github.com/maildev/maildev ./mailcatcher -b v2.0.5
-cd /usr/local/hestia/plugins/mailcatcher || exit
-rsync -r ./src/ /opt/mailcatcher
-chown -R mailcatcher:mailcatcher /opt/mailcatcher
-runuser -s /bin/bash -l mailcatcher -c "cd /opt/mailcatcher && export NVM_DIR=/opt/nvm && source /opt/nvm/nvm.sh && nvm use v16 && npm install"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+HESTIA_BIN=/usr/local/hestia/bin
+OPT=/opt/hcpp-mailcatcher
+BIN="$OPT/bin"
+STATE=/usr/local/hestia/data/hcpp/mailcatcher
+ETC=/etc/hcpp-mailcatcher
+LIB=/usr/local/lib/hcpp-mailcatcher
+MAILPIT_VERSION=1.35.1
 
+say()  { echo "## $*"; }
+warn() { echo "## WARNING: $*" >&2; }
 
-# Swap out sendmail for mailcatcher
-if [ ! -L /usr/sbin/sendmail.pre-mailcatcher-sav ] ; then
-    mv /usr/sbin/sendmail /usr/sbin/sendmail.pre-mailcatcher-sav
+case "$(uname -m)" in
+    x86_64|amd64) arch=amd64 ;;
+    aarch64|arm64) arch=arm64 ;;
+    *) arch=amd64 ;;
+esac
+
+mkdir -p "$BIN" "$STATE" "$ETC" "$LIB" /run/hcpp-mailcatcher
+chmod 755 /run/hcpp-mailcatcher
+chmod 700 "$STATE"
+getent group mailcatcher >/dev/null 2>&1 || groupadd --system mailcatcher
+mkdir -p "$ETC/relay"
+chown root:mailcatcher "$ETC/relay"
+chmod 750 "$ETC/relay"
+chmod 755 "$ETC"
+
+# ---------------------------------------------------------------------------
+# Mailpit (pinned release, static Go binary)
+# ---------------------------------------------------------------------------
+if [ -x "$BIN/mailpit" ] && "$BIN/mailpit" version 2>/dev/null | grep -q "v$MAILPIT_VERSION"; then
+    say "Mailpit v$MAILPIT_VERSION already installed"
+else
+    say "Download Mailpit v$MAILPIT_VERSION ($arch)"
+    url="https://github.com/axllent/mailpit/releases/download/v${MAILPIT_VERSION}/mailpit-linux-${arch}.tar.gz"
+    rm -rf /tmp/hcpp-mailcatcher-mp && mkdir -p /tmp/hcpp-mailcatcher-mp
+    if curl -fsSL --max-time 600 -o /tmp/hcpp-mailcatcher-mp/mailpit.tgz "$url"; then
+        if tar -xzf /tmp/hcpp-mailcatcher-mp/mailpit.tgz -C /tmp/hcpp-mailcatcher-mp; then
+            install -m 0755 /tmp/hcpp-mailcatcher-mp/mailpit "$BIN/mailpit"
+            echo "$MAILPIT_VERSION" > "$BIN/.mailpit-version"
+            say "Mailpit installed"
+        else
+            warn "could not extract the Mailpit archive"
+        fi
+    else
+        warn "could not download Mailpit from $url"
+    fi
+    rm -rf /tmp/hcpp-mailcatcher-mp
 fi
-ln -s /opt/mailcatcher/bin/sendmail /usr/sbin/sendmail
-ln -s /usr/sbin/sendmail /usr/local/bin/sendmail
 
-/usr/local/hestia/bin/v-add-user-notification admin "MailCatcher" "<span style=\"color:white;\"><i class=\"fas fa-envelope\"></i></span> MailCatcher plugin has finished installing."
+# ---------------------------------------------------------------------------
+# SMTP router (Go static binary; shipped in repo bin/, built with go, or
+# downloaded from the plugin release)
+# ---------------------------------------------------------------------------
+src=""
+for cand in "$HERE/bin/hcpp-mailcatcher-proxy" "$HERE/bin/hcpp-mailcatcher-proxy-linux-$arch"; do
+    if [ -f "$cand" ]; then src="$cand"; break; fi
+done
+if [ -n "$src" ]; then
+    say "Install SMTP router binary"
+    systemctl stop hcpp-mailcatcher-proxy.service >/dev/null 2>&1 || true
+    install -m 0755 "$src" "$BIN/hcpp-mailcatcher-proxy"
+fi
+if [ ! -x "$BIN/hcpp-mailcatcher-proxy" ]; then
+    if command -v go >/dev/null 2>&1; then
+        say "Build SMTP router with Go"
+        tmp=$(mktemp -d)
+        if (cd "$HERE/src/proxy" && go build -o "$tmp/hcpp-mailcatcher-proxy" .); then
+            install -m 0755 "$tmp/hcpp-mailcatcher-proxy" "$BIN/hcpp-mailcatcher-proxy"
+        else
+            warn "go build of the SMTP router failed"
+        fi
+        rm -rf "$tmp"
+    else
+        say "Download SMTP router binary"
+        url="https://github.com/virtuosoft-dev/hcpp-mailcatcher/releases/download/v3.0.0/hcpp-mailcatcher-proxy-linux-${arch}"
+        if curl -fsSL --max-time 300 -o /tmp/hcpp-mailcatcher-proxy "$url"; then
+            install -m 0755 /tmp/hcpp-mailcatcher-proxy "$BIN/hcpp-mailcatcher-proxy"
+            rm -f /tmp/hcpp-mailcatcher-proxy
+        else
+            warn "could not download the SMTP router binary"
+        fi
+    fi
+fi
+if [ ! -x "$BIN/hcpp-mailcatcher-proxy" ]; then
+    warn "SMTP router binary missing; mail routing will not work until it is installed"
+fi
+
+# ---------------------------------------------------------------------------
+# Per-user Mailpit launcher (reads the optional relay config)
+# ---------------------------------------------------------------------------
+cat > "$BIN/mailpit-run" <<'EOF'
+#!/bin/sh
+u="$1"
+[ -n "$u" ] || exit 2
+run="/run/hcpp-mailcatcher/$u"
+data="/home/$u/.local/share/mailcatcher"
+mkdir -p "$data" 2>/dev/null || true
+set -- --database "$data/mailpit.db" \
+    --listen "unix:$run/http.sock:666" \
+    --smtp "unix:$run/smtp.sock:600" \
+    --webroot "/mailcatcher/$u" \
+    --label "$u" \
+    --disable-version-check \
+    --max 500
+[ -f "/etc/hcpp-mailcatcher/relay/$u.yml" ] && set -- "$@" --smtp-relay-config "/etc/hcpp-mailcatcher/relay/$u.yml"
+[ -f "$data/relay-all" ] && set -- "$@" --smtp-relay-all
+exec /opt/hcpp-mailcatcher/bin/mailpit "$@"
+EOF
+chmod 0755 "$BIN/mailpit-run"
+
+# ---------------------------------------------------------------------------
+# systemd units
+# ---------------------------------------------------------------------------
+cat > /etc/systemd/system/hcpp-mailcatcher@.service <<'EOF'
+[Unit]
+Description=MailCatcher Mailpit mailbox for %i
+After=network.target
+
+[Service]
+Type=simple
+User=%i
+Group=%i
+SupplementaryGroups=mailcatcher
+ExecStartPre=+/bin/sh -c 'install -d -o %i -g www-data -m 0750 /run/hcpp-mailcatcher/%i'
+ExecStart=/opt/hcpp-mailcatcher/bin/mailpit-run %i
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/hcpp-mailcatcher-proxy.service <<'EOF'
+[Unit]
+Description=MailCatcher SMTP router
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/opt/hcpp-mailcatcher/bin/hcpp-mailcatcher-proxy --listen 127.0.0.1:25 --unix /run/hcpp-mailcatcher/proxy.sock --run-dir /run/hcpp-mailcatcher --admin-file /usr/local/hestia/data/hcpp/mailcatcher/admin
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /usr/lib/tmpfiles.d/hcpp-mailcatcher.conf <<'EOF'
+d /run/hcpp-mailcatcher 0755 root root -
+EOF
+systemctl daemon-reload
+systemd-tmpfiles --create /usr/lib/tmpfiles.d/hcpp-mailcatcher.conf >/dev/null 2>&1 || true
+
+# ---------------------------------------------------------------------------
+# sendmail wrapper: hand the message to the router over its unix socket; the
+# router identifies the caller by uid. Falls back to the original MTA when the
+# router is not running.
+# ---------------------------------------------------------------------------
+cat > "$LIB/sendmail" <<'EOF'
+#!/bin/sh
+SOCK=/run/hcpp-mailcatcher/proxy.sock
+if [ -S "$SOCK" ]; then
+    exec /opt/hcpp-mailcatcher/bin/mailpit sendmail -S "unix:$SOCK" "$@"
+fi
+FB=$(cat /etc/hcpp-mailcatcher/sendmail.fallback 2>/dev/null || true)
+if [ -n "$FB" ] && [ -x "$FB" ]; then
+    exec "$FB" "$@"
+fi
+echo "hcpp-mailcatcher: no SMTP router and no fallback MTA" >&2
+exit 75
+EOF
+chmod 0755 "$LIB/sendmail"
+
+if [ "$(readlink /usr/sbin/sendmail 2>/dev/null || true)" != "$LIB/sendmail" ]; then
+    if [ ! -f "$ETC/sendmail.orig" ]; then
+        tgt=$(readlink /usr/sbin/sendmail 2>/dev/null || true)
+        if [ -n "$tgt" ]; then
+            printf '%s\n' "$tgt" > "$ETC/sendmail.orig"
+            readlink -f /usr/sbin/sendmail > "$ETC/sendmail.fallback" || true
+        elif [ -e /usr/sbin/sendmail ]; then
+            mv /usr/sbin/sendmail /usr/sbin/sendmail.pre-mailcatcher
+            printf '%s\n' "/usr/sbin/sendmail.pre-mailcatcher" > "$ETC/sendmail.orig"
+            printf '%s\n' "/usr/sbin/sendmail.pre-mailcatcher" > "$ETC/sendmail.fallback"
+        fi
+    fi
+    ln -sfn "$LIB/sendmail" /usr/sbin/sendmail
+    say "sendmail now routes through MailCatcher"
+fi
+if [ ! -e /usr/local/bin/sendmail ]; then
+    ln -sfn "$LIB/sendmail" /usr/local/bin/sendmail
+    echo 1 > "$ETC/localbin-created"
+fi
+
+# ---------------------------------------------------------------------------
+# Admin username (root and panel mail go to the admin's mailbox)
+# ---------------------------------------------------------------------------
+ADMIN_USER=$(php -r '$u=json_decode(shell_exec("/usr/local/hestia/bin/v-list-users json"),true);if(is_array($u)){foreach($u as $n=>$v){if(($v["ROLE"]??"")==="admin"){echo $n;break;}}}' 2>/dev/null || true)
+[ -z "$ADMIN_USER" ] && ADMIN_USER=admin
+printf '%s\n' "$ADMIN_USER" > "$STATE/admin"
+chmod 600 "$STATE/admin"
+
+# ---------------------------------------------------------------------------
+# Start services and provision existing users
+# ---------------------------------------------------------------------------
+systemctl enable hcpp-mailcatcher-proxy.service >/dev/null 2>&1 || true
+systemctl restart hcpp-mailcatcher-proxy.service || warn "could not start hcpp-mailcatcher-proxy"
+
+if [ -x "$HESTIA_BIN/v-invoke-plugin" ]; then
+    "$HESTIA_BIN/v-invoke-plugin" mailcatcher_provision_all json >/dev/null 2>&1 || warn "provisioning existing users reported an error"
+fi
+
+# Restart running mailboxes so they pick up new wrapper/unit files after an update
+for f in "$STATE"/*.json; do
+    [ -f "$f" ] || continue
+    u=$(basename "$f" .json)
+    case "$u" in panels|relay) continue ;; esac
+    systemctl try-restart "hcpp-mailcatcher@$u.service" >/dev/null 2>&1 || true
+done
+
+"$HESTIA_BIN/v-add-user-notification" "$ADMIN_USER" "MailCatcher" \
+    "<span style=\"color:#0092FF;\"><i class=\"fas fa-envelope\"></i></span> MailCatcher plugin has finished installing." 2>/dev/null || true
