@@ -61,10 +61,16 @@ eq( $data['token'], 'csrf12', 'parse_session token' );
 ok( MailCatcher::session_valid( $data, 'bob', 1000 + 60 * 60 ), 'session_valid at timeout boundary' );
 ok( ! MailCatcher::session_valid( $data, 'bob', 1001 + 60 * 60 ), 'session_valid expired' );
 ok( ! MailCatcher::session_valid( $data, 'alice', 1000 ), 'session_valid rejects other user' );
-$look = 'user|s:5:"admin";look|s:3:"bob";LAST_ACTIVITY|i:1000;INACTIVE_SESSION_TIMEOUT|i:60;';
+$look = 'user|s:5:"admin";look|s:3:"bob";userContext|s:5:"admin";LAST_ACTIVITY|i:1000;INACTIVE_SESSION_TIMEOUT|i:60;';
 $ldata = MailCatcher::parse_session( $look );
 ok( MailCatcher::session_valid( $ldata, 'bob', 1000 ), 'session_valid accepts look user' );
 ok( MailCatcher::session_valid( $ldata, 'admin', 1000 ), 'session_valid accepts real admin user' );
+eq( $ldata['userContext'], 'admin', 'parse_session userContext' );
+eq( MailCatcher::effective_user( $ldata ), 'bob', 'effective_user: admin look is the assumed user' );
+$plain = MailCatcher::parse_session( 'user|s:5:"admin";look|s:3:"bob";userContext|s:4:"user";' );
+eq( MailCatcher::effective_user( $plain ), 'admin', 'effective_user: look ignored outside admin context (Hestia rule)' );
+$nolook = MailCatcher::parse_session( 'user|s:5:"admin";look|s:0:"";userContext|s:5:"admin";' );
+eq( MailCatcher::effective_user( $nolook ), 'admin', 'effective_user: empty look is the real user' );
 
 // relay yaml
 eq( MailCatcher::yaml_quote( "it's" ), "'it''s'", 'yaml_quote escapes single quotes' );

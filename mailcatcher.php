@@ -174,7 +174,7 @@ if ( ! class_exists( 'MailCatcher' ) ) {
 
         public static function parse_session( $text ) {
             $out = [];
-            foreach ( [ 'user', 'look', 'token' ] as $k ) {
+            foreach ( [ 'user', 'look', 'token', 'userContext' ] as $k ) {
                 $v = self::session_str( $text, $k );
                 if ( $v !== null ) $out[ $k ] = $v;
             }
@@ -187,6 +187,21 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             }
             if ( $v !== null ) $out['INACTIVE_SESSION_TIMEOUT'] = $v;
             return $out;
+        }
+
+        /**
+         * Hestia's effective user for a request/session: an admin impersonating
+         * another account ("Log in as", $_SESSION['look']) acts as that user,
+         * but ONLY when the session's userContext is "admin" (the exact rule
+         * Hestia uses in inc/main.php and login/index.php).
+         */
+        public static function effective_user( $data ) {
+            if ( ! is_array( $data ) ) return '';
+            $user = isset( $data['user'] ) ? (string) $data['user'] : '';
+            $look = isset( $data['look'] ) ? (string) $data['look'] : '';
+            $ctx = isset( $data['userContext'] ) ? (string) $data['userContext'] : '';
+            if ( $ctx === 'admin' && $look !== '' && self::valid_user( $look ) ) return $look;
+            return $user;
         }
 
         public static function session_valid( $data, $user, $now ) {
@@ -627,12 +642,13 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             if ( ! self::valid_session_id( $sid ) ) return [ 'ok' => false, 'error' => 'invalid session' ];
             $data = self::parse_session( (string) @file_get_contents( self::session_path( $sid ) ) );
             $actual = (string) ( $data['user'] ?? '' );
-            $acting = ! empty( $data['look'] ) ? (string) $data['look'] : $actual;
+            $acting = self::effective_user( $data );
+            $ctx_admin = ( ( $data['userContext'] ?? '' ) === 'admin' );
             if ( ! self::valid_user( $actual ) || ! self::valid_user( $acting ) ) return [ 'ok' => false, 'error' => 'invalid session' ];
             if ( ! self::session_valid( $data, $actual, time() ) || ! self::session_valid( $data, $acting, time() ) ) {
                 return [ 'ok' => false, 'error' => 'session expired' ];
             }
-            if ( $acting !== $actual && ! $this->is_admin( $actual ) ) return [ 'ok' => false, 'error' => 'forbidden' ];
+            if ( $acting !== $actual && ! ( $ctx_admin && $this->is_admin( $actual ) ) ) return [ 'ok' => false, 'error' => 'forbidden' ];
             if ( ! in_array( $mode, [ 'off', 'release', 'all' ], true ) ) return [ 'ok' => false, 'error' => 'invalid mode' ];
             if ( $mode !== 'off' ) {
                 $rcfg = $this->relay_config();
@@ -650,7 +666,7 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             $actual = (string) ( $data['user'] ?? '' );
             if ( ! self::valid_user( $actual ) ) return [ 'ok' => false, 'error' => 'invalid session' ];
             if ( ! self::session_valid( $data, $actual, time() ) ) return [ 'ok' => false, 'error' => 'session expired' ];
-            if ( ! $this->is_admin( $actual ) ) return [ 'ok' => false, 'error' => 'admin only' ];
+            if ( ( $data['userContext'] ?? '' ) !== 'admin' || ! $this->is_admin( $actual ) ) return [ 'ok' => false, 'error' => 'admin only' ];
             $json = base64_decode( (string) $b64, true );
             $in = json_decode( (string) $json, true );
             if ( ! is_array( $in ) ) return [ 'ok' => false, 'error' => 'invalid config' ];
@@ -691,14 +707,15 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             if ( $text === false ) return [ 'ok' => false, 'error' => 'invalid session' ];
             $data = self::parse_session( $text );
             $actual = (string) ( $data['user'] ?? '' );
-            $acting = ! empty( $data['look'] ) ? (string) $data['look'] : $actual;
+            $acting = self::effective_user( $data );
+            $ctx_admin = ( ( $data['userContext'] ?? '' ) === 'admin' );
             if ( ! self::valid_user( $actual ) || ! self::valid_user( $acting ) ) {
                 return [ 'ok' => false, 'error' => 'invalid session' ];
             }
             if ( ! self::session_valid( $data, $actual, time() ) || ! self::session_valid( $data, $acting, time() ) ) {
                 return [ 'ok' => false, 'error' => 'session expired' ];
             }
-            $admin = $this->is_admin( $actual );
+            $admin = $ctx_admin && $this->is_admin( $actual );
             if ( $acting !== $actual && ! $admin ) return [ 'ok' => false, 'error' => 'forbidden' ];
 
             $target = $acting;
@@ -867,7 +884,11 @@ if ( ! class_exists( 'MailCatcher' ) ) {
 
         private function panel_context() {
             $user = isset( $_SESSION['user'] ) ? (string) $_SESSION['user'] : '';
-            if ( ! empty( $_SESSION['look'] ) ) $user = (string) $_SESSION['look'];
+            // Same rule as Hestia's inc/main.php: "look" is the assumed user
+            // only for an admin-context session.
+            if ( ! empty( $_SESSION['look'] ) && ( ( $_SESSION['userContext'] ?? '' ) === 'admin' ) ) {
+                $user = (string) $_SESSION['look'];
+            }
             if ( ! self::valid_user( $user ) ) return null;
             return $user;
         }

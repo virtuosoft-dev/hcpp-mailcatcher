@@ -18,7 +18,10 @@ $mc = $hcpp->mailcatcher;
 
 $actual = isset( $_SESSION['user'] ) ? (string) $_SESSION['user'] : '';
 if ( ! preg_match( '/^[a-zA-Z][a-zA-Z0-9._-]{0,31}$/', $actual ) ) $actual = '';
-$acting = ! empty( $_SESSION['look'] ) ? (string) $_SESSION['look'] : $actual;
+$acting = $actual;
+if ( ! empty( $_SESSION['look'] ) && ( ( $_SESSION['userContext'] ?? '' ) === 'admin' ) ) {
+    $acting = (string) $_SESSION['look'];
+}
 if ( ! preg_match( '/^[a-zA-Z][a-zA-Z0-9._-]{0,31}$/', $acting ) ) $acting = '';
 $sid = session_id();
 $is_admin = false;
