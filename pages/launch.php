@@ -23,10 +23,15 @@ $domain = isset( $_GET['domain'] ) ? (string) $_GET['domain'] : '';
 $domain = preg_replace( '/[^a-zA-Z0-9.-]/', '', $domain );
 $host = isset( $_SERVER['HTTP_HOST'] ) ? preg_replace( '/:\d+$/', '', (string) $_SERVER['HTTP_HOST'] ) : '';
 $host = preg_replace( '/[^a-zA-Z0-9.-]/', '', $host );
+$req_user = isset( $_GET['user'] ) ? preg_replace( '/[^a-zA-Z0-9._-]/', '', (string) $_GET['user'] ) : '';
 
 $res = null;
 if ( $sid !== '' ) {
-    $raw = $hcpp->run( "v-invoke-plugin mailcatcher_launch $sid $domain $host" );
+    $raw = $hcpp->run( 'v-invoke-plugin mailcatcher_launch '
+        . escapeshellarg( $sid ) . ' '
+        . escapeshellarg( $domain ) . ' '
+        . escapeshellarg( $host ) . ' '
+        . escapeshellarg( $req_user ) );
     if ( preg_match( '/\{"ok":.*?\}(?=\s*$|\s*<!--)/s', (string) $raw, $m ) ) $raw = $m[0];
     $decoded = json_decode( trim( (string) $raw ), true );
     if ( is_array( $decoded ) ) $res = $decoded;

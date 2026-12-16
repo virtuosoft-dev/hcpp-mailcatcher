@@ -259,7 +259,7 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             $reply = [ 'ok' => false, 'error' => 'unknown action' ];
             switch ( $action ) {
                 case 'mailcatcher_launch':
-                    $reply = $this->launch( $args[1] ?? '', $args[2] ?? '', $args[3] ?? '' );
+                    $reply = $this->launch( $args[1] ?? '', $args[2] ?? '', $args[3] ?? '', $args[4] ?? '' );
                     break;
                 case 'mailcatcher_provision':
                     $r = $this->provision( $args[1] ?? '' );
@@ -684,7 +684,7 @@ if ( ! class_exists( 'MailCatcher' ) ) {
         // * Launch (mint a mailbox token for a live Hestia session)
         // *********************************************************************
 
-        public function launch( $sid, $domain = '', $host = '' ) {
+        public function launch( $sid, $domain = '', $host = '', $requested = '' ) {
             if ( ! self::valid_session_id( $sid ) ) return [ 'ok' => false, 'error' => 'invalid session' ];
             $spath = self::session_path( $sid );
             $text = @file_get_contents( $spath );
@@ -702,7 +702,12 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             if ( $acting !== $actual && ! $admin ) return [ 'ok' => false, 'error' => 'forbidden' ];
 
             $target = $acting;
-            if ( $admin && self::valid_domain( $domain ) ) {
+            if ( self::valid_user( $requested ) && $requested !== $acting ) {
+                // Explicit mailbox choice (the admin's user list on ?p=mailcatcher).
+                if ( ! $admin ) return [ 'ok' => false, 'error' => 'forbidden' ];
+                if ( $this->user_info( $requested ) === null ) return [ 'ok' => false, 'error' => 'unknown user' ];
+                $target = $requested;
+            } elseif ( $admin && self::valid_domain( $domain ) ) {
                 $owner = trim( (string) $this->hc( 'v-search-domain-owner ' . escapeshellarg( $domain ) . ' web' ) );
                 if ( self::valid_user( $owner ) ) $target = $owner;
             }
@@ -880,17 +885,25 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             }
             if ( ! $anchor ) return $xpath;
             $doc = $xpath->document;
+            // A plain admin sees every Hestia user's websites in this list, so
+            // the button opens the chooser (?p=mailcatcher); a normal user (or
+            // an admin using Hestia's "look" mode) goes straight to the mailbox.
+            $href = $this->is_admin( $user )
+                ? '?p=mailcatcher'
+                : '?p=mailcatcher_launch&token=' . rawurlencode( (string) ( $_SESSION['token'] ?? '' ) );
             $a = $doc->createElement( 'a' );
             $a->setAttribute( 'class', 'button button-secondary' );
-            $a->setAttribute( 'href', '?p=mailcatcher_launch&token=' . rawurlencode( (string) ( $_SESSION['token'] ?? '' ) ) );
-            $a->setAttribute( 'target', '_blank' );
-            $a->setAttribute( 'rel', 'noopener' );
-            $a->setAttribute( 'title', 'Open MailCatcher mailbox' );
+            $a->setAttribute( 'href', $href );
+            if ( $href !== '?p=mailcatcher' ) {
+                $a->setAttribute( 'target', '_blank' );
+                $a->setAttribute( 'rel', 'noopener' );
+            }
+            $a->setAttribute( 'title', 'Open Mail Catcher' );
             $ic = $doc->createElement( 'i' );
             $ic->setAttribute( 'class', 'fas fa-envelope icon-blue' );
             $ic->setAttribute( 'style', 'margin-right:5px;' );
             $a->appendChild( $ic );
-            $a->appendChild( $doc->createTextNode( 'Mail' ) );
+            $a->appendChild( $doc->createTextNode( 'Mail Catcher' ) );
             $anchor->parentNode->insertBefore( $a, $anchor->nextSibling );
             return $xpath;
         }

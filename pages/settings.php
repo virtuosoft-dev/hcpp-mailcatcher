@@ -110,9 +110,44 @@ function mc_h( $s ) {
             <?php if ( $mailbox_url !== '' ) { ?>
                 <p><a href="<?= mc_h( $mailbox_url ) ?>" target="_blank" rel="noopener"><?= mc_h( $mailbox_url ) ?></a></p>
             <?php } ?>
-            <p class="u-text-gray">Open it with the <b>Mail</b> button on the Websites page (or the Open Mailbox button above); access is tied to your HestiaCP login.</p>
+            <p class="u-text-gray">Open it with the <b>Mail Catcher</b> button on the Websites page (or the Open Mailbox button above); access is tied to your HestiaCP login.</p>
         </div>
     </div>
+
+    <?php if ( $is_admin && $actual === $acting ) { ?>
+    <div class="card u-mb20">
+        <div class="card-header"><h2 class="card-title">User mailboxes</h2></div>
+        <div class="card-content">
+            <p class="u-mb10">Every HestiaCP user has a private mailbox. Open one below (as admin you can view any of them).</p>
+            <div class="u-table-wrapper">
+                <table class="u-table">
+                    <thead>
+                        <tr><th>User</th><th>Mailbox</th></tr>
+                    </thead>
+                    <tbody>
+                    <?php
+                    $users = $hcpp->run( 'v-list-users json' );
+                    if ( is_array( $users ) ) {
+                        $names = array_keys( $users );
+                        sort( $names );
+                        foreach ( $names as $uname ) {
+                            if ( ! preg_match( '/^[a-zA-Z][a-zA-Z0-9._-]{0,31}$/', $uname ) ) continue;
+                            $open = '?p=mailcatcher_launch&token=' . rawurlencode( $token ) . '&user=' . rawurlencode( $uname );
+                            ?>
+                            <tr>
+                                <td><?= mc_h( $uname ) ?></td>
+                                <td><a class="button button-secondary button-small" href="<?= mc_h( $open ) ?>" target="_blank" rel="noopener"><i class="fas fa-envelope icon-blue"></i>Open mailbox</a></td>
+                            </tr>
+                            <?php
+                        }
+                    }
+                    ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    <?php } ?>
 
     <div class="card u-mb20">
         <div class="card-header"><h2 class="card-title">Real delivery</h2></div>
