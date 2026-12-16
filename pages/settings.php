@@ -72,9 +72,6 @@ if ( $_SERVER['REQUEST_METHOD'] === 'POST' && isset( $_POST['action'] ) ) {
 
 $mode = $mc->relay_mode( $acting );
 $cfg = $mc->relay_config();
-$state = $mc->get_state( $acting );
-$panel = (string) ( $state['panel'] ?? '' );
-$mailbox_url = $panel !== '' ? 'https://' . $panel . '/mailcatcher/' . $acting . '/' : '';
 
 function mc_h( $s ) {
     return htmlspecialchars( (string) $s, ENT_QUOTES, 'UTF-8' );
@@ -84,14 +81,8 @@ function mc_h( $s ) {
 <div class="toolbar">
     <div class="toolbar-inner">
         <div class="toolbar-buttons">
-            <a class="button button-secondary button-back" href="<?= $is_admin ? '/list/server/' : '/list/web/' ?>">
+            <a class="button button-secondary button-back js-button-back" href="/edit/server/">
                 <i class="fas fa-arrow-left icon-blue"></i>Back
-            </a>
-            <a class="button button-secondary" href="?p=mailcatcher">
-                <i class="fas fa-rotate-right icon-green"></i>Refresh
-            </a>
-            <a class="button button-secondary" href="?p=mailcatcher_launch&token=<?= mc_h( rawurlencode( $token ) ) ?>" target="_blank" rel="noopener">
-                <i class="fas fa-envelope icon-blue"></i>Open Mailbox
             </a>
         </div>
     </div>
@@ -105,17 +96,6 @@ function mc_h( $s ) {
     <?php if ( $error !== '' ) { ?>
         <div class="inline-alert inline-alert-danger u-mb20"><?= mc_h( $error ) ?></div>
     <?php } ?>
-
-    <div class="card u-mb20">
-        <div class="card-header"><h2 class="card-title">Mailbox for <?= mc_h( $acting ) ?></h2></div>
-        <div class="card-content">
-            <p class="u-mb10">Captured outgoing mail for your websites is collected in one mailbox for your HestiaCP user.</p>
-            <?php if ( $mailbox_url !== '' ) { ?>
-                <p><a href="<?= mc_h( $mailbox_url ) ?>" target="_blank" rel="noopener"><?= mc_h( $mailbox_url ) ?></a></p>
-            <?php } ?>
-            <p class="u-text-gray">Open it with the <b>Mail Catcher</b> button on the Websites page (or the Open Mailbox button above); access is tied to your HestiaCP login.</p>
-        </div>
-    </div>
 
     <?php if ( $is_admin && $actual === $acting ) { ?>
     <div class="card u-mb20">
@@ -155,6 +135,7 @@ function mc_h( $s ) {
     <div class="card u-mb20">
         <div class="card-header"><h2 class="card-title">Real delivery</h2></div>
         <div class="card-content">
+            <p class="u-mb10">Applies to the mailbox of <b><?= mc_h( $acting ) ?></b>.</p>
             <form method="post" action="?p=mailcatcher">
                 <input type="hidden" name="token" value="<?= mc_h( $token ) ?>">
                 <input type="hidden" name="action" value="relay_mode">
@@ -178,8 +159,9 @@ function mc_h( $s ) {
 
     <?php if ( $is_admin ) { ?>
     <div class="card u-mb20">
-        <div class="card-header"><h2 class="card-title">Relay SMTP server (admin)</h2></div>
+        <div class="card-header"><h2 class="card-title">Relay SMTP server</h2></div>
         <div class="card-content">
+            <p class="u-mb10">These server settings are global: every user's Mail Catcher mailbox uses this SMTP server whenever real delivery is enabled for that user. Each user picks off / release / all under Real delivery for their own mailbox (admin: use Hestia's Log in as to change another user's).</p>
             <form method="post" action="?p=mailcatcher">
                 <input type="hidden" name="token" value="<?= mc_h( $token ) ?>">
                 <input type="hidden" name="action" value="relay_config">
