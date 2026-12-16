@@ -84,7 +84,7 @@ function mc_h( $s ) {
 <div class="toolbar">
     <div class="toolbar-inner">
         <div class="toolbar-buttons">
-            <a class="button button-secondary button-back" href="/list/web/">
+            <a class="button button-secondary button-back" href="<?= $is_admin ? '/list/server/' : '/list/web/' ?>">
                 <i class="fas fa-arrow-left icon-blue"></i>Back
             </a>
             <a class="button button-secondary" href="?p=mailcatcher">

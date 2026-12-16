@@ -36,6 +36,7 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             $hcpp->mailcatcher = $this;
             $hcpp->add_action( 'hcpp_invoke_plugin', [ $this, 'hcpp_invoke_plugin' ] );
             $hcpp->add_action( 'hcpp_list_web_xpath', [ $this, 'hcpp_list_web_xpath' ] );
+            $hcpp->add_action( 'hcpp_edit_server_xpath', [ $this, 'hcpp_edit_server_xpath' ] );
             $hcpp->add_action( 'v_log_user_logout', [ $this, 'v_log_user_logout' ] );
             $hcpp->add_action( 'v_update_sys_rrd', [ $this, 'v_update_sys_rrd' ] );
             $hcpp->add_action( 'v_suspend_user', [ $this, 'v_suspend_user' ] );
@@ -906,19 +907,14 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             }
             if ( ! $anchor ) return $xpath;
             $doc = $xpath->document;
-            // A plain admin sees every Hestia user's websites in this list, so
-            // the button opens the chooser (?p=mailcatcher); a normal user (or
-            // an admin using Hestia's "look" mode) goes straight to the mailbox.
-            $href = $this->is_admin( $user )
-                ? '?p=mailcatcher'
-                : '?p=mailcatcher_launch&token=' . rawurlencode( (string) ( $_SESSION['token'] ?? '' ) );
+            // Always launches the mail viewer for the effective user (the
+            // logged-in account, or the user being assumed via Hestia's
+            // "Log in as" mode). Admin settings live in Server > Configure.
             $a = $doc->createElement( 'a' );
             $a->setAttribute( 'class', 'button button-secondary' );
-            $a->setAttribute( 'href', $href );
-            if ( $href !== '?p=mailcatcher' ) {
-                $a->setAttribute( 'target', '_blank' );
-                $a->setAttribute( 'rel', 'noopener' );
-            }
+            $a->setAttribute( 'href', '?p=mailcatcher_launch&token=' . rawurlencode( (string) ( $_SESSION['token'] ?? '' ) ) );
+            $a->setAttribute( 'target', '_blank' );
+            $a->setAttribute( 'rel', 'noopener' );
             $a->setAttribute( 'title', 'Open Mail Catcher' );
             $ic = $doc->createElement( 'i' );
             $ic->setAttribute( 'class', 'fas fa-envelope icon-blue' );
@@ -926,6 +922,40 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             $a->appendChild( $ic );
             $a->appendChild( $doc->createTextNode( 'Mail Catcher' ) );
             $anchor->parentNode->insertBefore( $a, $anchor->nextSibling );
+            return $xpath;
+        }
+
+        private function is_admin_context() {
+            return isset( $_SESSION['userContext'] ) && $_SESSION['userContext'] === 'admin' && ! empty( $_SESSION['user'] );
+        }
+
+        private function is_admin_session() {
+            return $this->is_admin_context() && empty( $_SESSION['look'] );
+        }
+
+        /**
+         * Add the Mail Catcher settings button to Server > Configure, next to
+         * the other configuration ribbon buttons (e.g. WebScale).
+         */
+        public function hcpp_edit_server_xpath( $xpath ) {
+            if ( ! $this->is_admin_session() ) return $xpath;
+            $anchor = $xpath->query( "//div[contains(@class,'toolbar-buttons')]/a[@href='/edit/server/hestiaweb/']" )->item( 0 );
+            if ( ! $anchor ) {
+                $anchor = $xpath->query( "//div[contains(@class,'toolbar-buttons')]/a[last()]" )->item( 0 );
+            }
+            if ( ! $anchor ) return $xpath;
+            $ws = $xpath->query( "//div[contains(@class,'toolbar-buttons')]/a[normalize-space(.)='WebScale']" )->item( 0 );
+            $before = $ws ? $ws : $anchor;
+            $doc = $xpath->document;
+            $a = $doc->createElement( 'a' );
+            $a->setAttribute( 'href', '/list/server/?p=mailcatcher' );
+            $a->setAttribute( 'class', 'button button-secondary' );
+            $a->setAttribute( 'title', 'Mail Catcher' );
+            $ic = $doc->createElement( 'i' );
+            $ic->setAttribute( 'class', 'fas fa-envelope icon-blue' );
+            $a->appendChild( $ic );
+            $a->appendChild( $doc->createTextNode( 'Mail Catcher' ) );
+            $before->parentNode->insertBefore( $a, $before->nextSibling );
             return $xpath;
         }
     }
