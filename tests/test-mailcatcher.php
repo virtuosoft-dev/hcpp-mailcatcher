@@ -32,6 +32,7 @@ eq( MailCatcher::cookie_name( 'bob' ), 'mc_auth_bob', 'cookie_name' );
 eq( MailCatcher::cookie_name( 'test.user-1' ), 'mc_auth_test_user_1', 'cookie_name sanitizes nginx variable unsafe chars' );
 eq( MailCatcher::mailbox_path( 'bob' ), '/mailcatcher/bob/', 'mailbox_path' );
 eq( MailCatcher::launcher_url( 'cp200.dev.cc', 'bob' ), 'https://cp200.dev.cc/mailcatcher/bob/', 'launcher_url' );
+eq( MailCatcher::launch_href( 'abc', 'bob' ), '?p=mailcatcher_launch&token=abc&user=bob', 'launch_href carries the effective user' );
 eq( MailCatcher::smtp_sock( 'bob' ), '/run/hcpp-mailcatcher/bob/smtp.sock', 'smtp_sock' );
 eq( MailCatcher::unit_name( 'bob' ), 'hcpp-mailcatcher@bob.service', 'unit_name' );
 eq( MailCatcher::data_dir( 'bob' ), '/home/bob/.local/share/mailcatcher', 'data_dir' );

@@ -88,6 +88,19 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             return 'https://' . $panel . self::mailbox_path( $user );
         }
 
+        /**
+         * Link for the Mail Catcher button. It carries the effective Hestia user
+         * (including the user an admin is assuming via Hestia's "look" mode), so
+         * the launcher opens that mailbox even when the session file read on the
+         * root side has no "look" at the moment of the click. The root side still
+         * requires an admin session to open any mailbox other than the account
+         * that is logged in.
+         */
+        public static function launch_href( $token, $user ) {
+            return '?p=mailcatcher_launch&token=' . rawurlencode( (string) $token )
+                . '&user=' . rawurlencode( (string) $user );
+        }
+
         public static function smtp_sock( $user ) {
             return self::RUN_DIR . '/' . $user . '/smtp.sock';
         }
@@ -912,7 +925,7 @@ if ( ! class_exists( 'MailCatcher' ) ) {
             // "Log in as" mode). Admin settings live in Server > Configure.
             $a = $doc->createElement( 'a' );
             $a->setAttribute( 'class', 'button button-secondary' );
-            $a->setAttribute( 'href', '?p=mailcatcher_launch&token=' . rawurlencode( (string) ( $_SESSION['token'] ?? '' ) ) );
+            $a->setAttribute( 'href', self::launch_href( (string) ( $_SESSION['token'] ?? '' ), (string) $user ) );
             $a->setAttribute( 'target', '_blank' );
             $a->setAttribute( 'rel', 'noopener' );
             $a->setAttribute( 'title', 'Open Mail Catcher' );
