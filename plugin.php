@@ -3,7 +3,7 @@
  * Plugin Name: MailCatcher
  * Plugin URI: https://github.com/virtuosoft-dev/hcpp-mailcatcher
  * Description: Simulated outgoing mail per HestiaCP user with a private Mailpit viewer.
- * Version: 3.0.1
+ * Version: 3.0.2
  * Author: Virtuosoft (Stephen J. Carnam)
  */
 

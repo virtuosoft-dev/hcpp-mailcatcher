@@ -93,10 +93,12 @@ Log out and back in (or reload) to see the Mail button. Accounts created
 before the plugin was installed are provisioned by the install script; new
 users are provisioned on first mailbox access or first mail.
 
-The installer downloads Mailpit v1.35.1 from GitHub. The SMTP router binary
-is expected at `bin/hcpp-mailcatcher-proxy` beside the plugin files, is built
-from `src/proxy` with `go build` when Go is present, or is downloaded from
-the plugin release page (`hcpp-mailcatcher-proxy-linux-amd64`).
+The installer downloads Mailpit v1.35.1 from GitHub (`linux-amd64` or
+`linux-arm64`). The SMTP router binary is expected at
+`bin/hcpp-mailcatcher-proxy` beside the plugin files, is built from
+`src/proxy` with `go build` for the host architecture (installing `golang-go`
+first when Go is missing), or is downloaded from the plugin release page
+(`hcpp-mailcatcher-proxy-linux-amd64` or `-linux-arm64`).
 
 ## Application settings (if an app asks for SMTP)
 

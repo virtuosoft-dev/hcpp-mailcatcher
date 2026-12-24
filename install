@@ -68,6 +68,13 @@ if [ -n "$src" ]; then
     install -m 0755 "$src" "$BIN/hcpp-mailcatcher-proxy"
 fi
 if [ ! -x "$BIN/hcpp-mailcatcher-proxy" ]; then
+    # The SMTP router is a Go program: build it for the host arch (amd64 or
+    # arm64) from source when possible, installing the toolchain if needed.
+    if ! command -v go >/dev/null 2>&1; then
+        say "Install Go toolchain (to build the SMTP router for $(uname -m))"
+        apt-get update -q >/dev/null 2>&1 || true
+        apt-get install -y -q golang-go >/dev/null 2>&1 || warn "could not install golang-go"
+    fi
     if command -v go >/dev/null 2>&1; then
         say "Build SMTP router with Go"
         tmp=$(mktemp -d)
